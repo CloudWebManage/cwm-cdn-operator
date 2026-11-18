@@ -447,9 +447,11 @@ var _ = Describe("CdnTenant Controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			// Update deployment status to simulate ready state
+			deploy.Status.ObservedGeneration = deploy.Generation
+			deploy.Status.UpdatedReplicas = 1
 			deploy.Status.Replicas = 1
-			deploy.Status.ReadyReplicas = 1
 			deploy.Status.AvailableReplicas = 1
+			deploy.Status.ReadyReplicas = 1
 			err = k8sClient.Status().Update(ctx, deploy)
 			Expect(err).NotTo(HaveOccurred())
 
@@ -567,9 +569,11 @@ var _ = Describe("CdnTenant Controller", func() {
 			}
 			deploy := &appsv1.Deployment{}
 			Expect(k8sClient.Get(ctx, deployKey, deploy)).To(Succeed())
+			deploy.Status.ObservedGeneration = deploy.Generation
+			deploy.Status.UpdatedReplicas = 1
 			deploy.Status.Replicas = 1
-			deploy.Status.ReadyReplicas = 1
 			deploy.Status.AvailableReplicas = 1
+			deploy.Status.ReadyReplicas = 1
 			Expect(k8sClient.Status().Update(ctx, deploy)).To(Succeed())
 
 			By("Reconcile again - deployment now ready")
@@ -610,6 +614,10 @@ var _ = Describe("CdnTenant Controller", func() {
 			}
 			Expect(isDeploymentReady(deploy)).To(BeFalse())
 
+			deploy.Status.ObservedGeneration = deploy.Generation
+			deploy.Status.UpdatedReplicas = 1
+			deploy.Status.Replicas = 1
+			deploy.Status.AvailableReplicas = 1
 			deploy.Status.ReadyReplicas = 1
 			Expect(isDeploymentReady(deploy)).To(BeTrue())
 
@@ -619,6 +627,9 @@ var _ = Describe("CdnTenant Controller", func() {
 			deploy.Status.ReadyReplicas = 2
 			Expect(isDeploymentReady(deploy)).To(BeFalse())
 
+			deploy.Status.UpdatedReplicas = 3
+			deploy.Status.Replicas = 3
+			deploy.Status.AvailableReplicas = 3
 			deploy.Status.ReadyReplicas = 3
 			Expect(isDeploymentReady(deploy)).To(BeTrue())
 
@@ -2042,9 +2053,11 @@ var _ = Describe("CdnTenant Controller", func() {
 				Namespace: resourceName,
 				Name:      "tenant",
 			}, deploy)).To(Succeed())
+			deploy.Status.ObservedGeneration = deploy.Generation
+			deploy.Status.UpdatedReplicas = 1
 			deploy.Status.Replicas = 1
-			deploy.Status.ReadyReplicas = 1
 			deploy.Status.AvailableReplicas = 1
+			deploy.Status.ReadyReplicas = 1
 			Expect(k8sClient.Status().Update(ctx, deploy)).To(Succeed())
 
 			By("Second reconcile")
@@ -2093,9 +2106,11 @@ var _ = Describe("CdnTenant Controller", func() {
 				Namespace: resourceName,
 				Name:      "tenant",
 			}, deploy)).To(Succeed())
+			deploy.Status.ObservedGeneration = deploy.Generation
+			deploy.Status.UpdatedReplicas = 1
 			deploy.Status.Replicas = 1
-			deploy.Status.ReadyReplicas = 1
 			deploy.Status.AvailableReplicas = 1
+			deploy.Status.ReadyReplicas = 1
 			Expect(k8sClient.Status().Update(ctx, deploy)).To(Succeed())
 
 			By("Reconcile to set success conditions")
@@ -2633,5 +2648,43 @@ var _ = Describe("CdnTenant Controller", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(renewedHash).NotTo(Equal(baseHash))
+	})
+})
+
+var _ = Describe("TLS Secret rollout", func() {
+	It("rolls the pod template for certificate issuance and renewal, not metadata", func() {
+		name := "tls-rollout-regression"
+		resource := &cdnv1.CdnTenant{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}, Spec: cdnv1.CdnTenantSpec{Domains: []cdnv1.Domain{{Name: "rollout.example.com", TLS: &cdnv1.DomainTLS{Mode: "letsencrypt"}}}, Origins: []cdnv1.Origin{{Url: "http://origin.example.com"}}}}
+		Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, resource) })
+		r := &CdnTenantReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: &record.FakeRecorder{}}
+		req := reconcile.Request{NamespacedName: types.NamespacedName{Name: name, Namespace: "default"}}
+		reconcileHash := func() string {
+			_, err := r.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			d := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "tenant", Namespace: name}, d)).To(Succeed())
+			return d.Spec.Template.Annotations["cdn.cloudwm-cdn.com/tls-rollout-hash"]
+		}
+		old := reconcileHash()
+		Expect(old).NotTo(BeEmpty())
+		secret := &corev1.Secret{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: domainCertificateSecretName(0, "rollout.example.com"), Namespace: name}, secret)).To(Succeed())
+		Expect(r.tenantRequestsForObject(ctx, secret)).To(ContainElement(req))
+		secret.Annotations["test-metadata"] = "changed"
+		Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+		Expect(reconcileHash()).To(Equal(old))
+		for _, cert := range []string{"issued-certificate", "renewed-certificate"} {
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(secret), secret)).To(Succeed())
+			secret.Data[corev1.TLSCertKey] = []byte(cert)
+			Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+			next := reconcileHash()
+			Expect(next).NotTo(Equal(old))
+			old = next
+		}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(secret), secret)).To(Succeed())
+		secret.Data[corev1.TLSPrivateKeyKey] = []byte("rotated-key")
+		Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+		Expect(reconcileHash()).NotTo(Equal(old))
 	})
 })

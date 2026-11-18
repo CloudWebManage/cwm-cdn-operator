@@ -381,12 +381,42 @@ func allDomainTLSReady(statuses []cdnv1.DomainTLSStatus) bool {
 	return true
 }
 
-// isDeploymentReady checks if a deployment has the desired number of ready replicas.
+// isDeploymentReady requires the current rollout to be observed and fully available.
 func isDeploymentReady(deployment *appsv1.Deployment) bool {
-	if deployment.Spec.Replicas == nil {
-		return deployment.Status.ReadyReplicas > 0
+	desired := desiredReplicas(deployment)
+	return deployment.Status.ObservedGeneration >= deployment.Generation &&
+		deployment.Status.UpdatedReplicas >= desired &&
+		deployment.Status.ReadyReplicas >= desired &&
+		deployment.Status.AvailableReplicas >= desired &&
+		deployment.Status.Replicas == deployment.Status.UpdatedReplicas
+}
+
+// tlsRolloutHash tracks only mounted TLS material, not Secret metadata updates.
+func (r *CdnTenantReconciler) tlsRolloutHash(ctx context.Context, tenant *cdnv1.CdnTenant) (string, error) {
+	h := sha256.New()
+	count := 0
+	for i, domain := range tenant.Spec.Domains {
+		if domainTLSMode(domain) != "letsencrypt" {
+			continue
+		}
+		name := domainCertificateSecretName(i, domain.Name)
+		secret := &corev1.Secret{}
+		if err := r.Get(ctx, types.NamespacedName{Namespace: tenant.Name, Name: name}, secret); err != nil {
+			return "", err
+		}
+		for _, data := range [][]byte{[]byte(name), secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey]} {
+			if len(data) == 0 {
+				return "", fmt.Errorf("TLS Secret %s/%s has missing certificate or key", tenant.Name, name)
+			}
+			fmt.Fprintf(h, "%d:", len(data))
+			h.Write(data)
+		}
+		count++
 	}
-	return deployment.Status.ReadyReplicas >= *deployment.Spec.Replicas
+	if count == 0 {
+		return "", nil
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func domainTLSMode(domain cdnv1.Domain) string {
@@ -1109,6 +1139,10 @@ func (r *CdnTenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		if err := r.updateDomainTLSStatus(ctx, req, tenant, domainTLSStatuses); err != nil {
 			return ctrl.Result{}, err
 		}
+		tlsHash, err := r.tlsRolloutHash(ctx, tenant)
+		if err != nil {
+			return r.handleReconcileError(ctx, req, tenant, err, cdnv1.ReasonDeploymentFailed, "Failed to calculate TLS Secret rollout hash")
+		}
 		deployment := &appsv1.Deployment{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      "tenant",
@@ -1138,6 +1172,11 @@ func (r *CdnTenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			}
 			if deployment.Spec.Template.Annotations == nil {
 				deployment.Spec.Template.Annotations = map[string]string{}
+			}
+			if tlsHash != "" {
+				deployment.Spec.Template.Annotations["cdn.cloudwm-cdn.com/tls-rollout-hash"] = tlsHash
+			} else {
+				delete(deployment.Spec.Template.Annotations, "cdn.cloudwm-cdn.com/tls-rollout-hash")
 			}
 			deployment.Spec.Template.Annotations["cdn.cloudwm-cdn.com/policy-hash"] = policyHash
 			if signingKeyHash != "" {
