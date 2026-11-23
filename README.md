@@ -3,10 +3,10 @@
 ## Getting Started
 
 ### Prerequisites
-- go version v1.24.0+
-- docker version 17.03+.
-- kubectl version v1.11.3+.
-- Access to a Kubernetes v1.11.3+ cluster.
+- go version v1.27.4+
+- Docker with BuildKit for container builds.
+- kubectl compatible with the target cluster.
+- Access to a Kubernetes cluster for deployment. The local controller tests use Kubernetes 1.37.
 
 ### To Deploy on the cluster
 **Build and push your image to the location specified by `IMG`:**

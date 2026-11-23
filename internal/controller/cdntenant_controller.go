@@ -1023,7 +1023,7 @@ func originHealthEnvVars(index int, healthCheck *cdnv1.OriginHealthCheck) []core
 // the user.
 //
 // For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.21.0/pkg/reconcile
+// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.3/pkg/reconcile
 func (r *CdnTenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 	tenant := &cdnv1.CdnTenant{}
