@@ -1217,6 +1217,12 @@ func (r *CdnTenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 					Value: tenant.Name,
 				},
 			}
+			if trustedClientIPEnabled() {
+				env = append(env,
+					corev1.EnvVar{Name: "CWM_CDN_TRUSTED_CLIENT_IP_ENABLED", Value: "true"},
+					corev1.EnvVar{Name: "CWM_CDN_TRUSTED_PROXY_CIDRS", Value: os.Getenv("CWM_CDN_TRUSTED_PROXY_CIDRS")},
+				)
+			}
 			env = appendCacheEnv(env, cacheConfig)
 			env = append(env, corev1.EnvVar{Name: "CWM_CDN_POLICY_PATH", Value: policyFilePath})
 			if popID := tenantDefaultConfig("POP_ID", ""); popID != "" {

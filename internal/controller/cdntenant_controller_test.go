@@ -1165,6 +1165,8 @@ var _ = Describe("CdnTenant Controller", func() {
 			Expect(os.Setenv("CWM_CDN_TENANT_DEFAULT_POP_ID", "pop-test")).To(Succeed())
 			defer os.Unsetenv("CWM_CDN_TENANT_DEFAULT_ENABLE_PLATFORM_LOGS")
 			defer os.Unsetenv("CWM_CDN_TENANT_DEFAULT_POP_ID")
+			GinkgoT().Setenv("CWM_CDN_TRUSTED_CLIENT_IP_ENABLED", "true")
+			GinkgoT().Setenv("CWM_CDN_TRUSTED_PROXY_CIDRS", "192.0.2.10/32")
 			const resourceName = "tenant-cache-policy"
 			typeNamespacedName := types.NamespacedName{Name: resourceName, Namespace: "default"}
 			enabled := false
@@ -1206,6 +1208,8 @@ var _ = Describe("CdnTenant Controller", func() {
 			Expect(envMap).To(HaveKeyWithValue("ENABLE_PLATFORM_LOGS", "true"))
 			Expect(envMap).To(HaveKeyWithValue("ENABLE_TENANT_ACCESS_LOGS", "true"))
 			Expect(envMap).To(HaveKeyWithValue("POP_ID", "pop-test"))
+			Expect(envMap).To(HaveKeyWithValue("CWM_CDN_TRUSTED_CLIENT_IP_ENABLED", "true"))
+			Expect(envMap).To(HaveKeyWithValue("CWM_CDN_TRUSTED_PROXY_CIDRS", "192.0.2.10/32"))
 			Expect(envMap).To(HaveKeyWithValue("CUSTOM_VAR", "custom_value"))
 
 			policy := &corev1.ConfigMap{}

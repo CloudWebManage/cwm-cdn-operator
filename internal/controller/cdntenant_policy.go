@@ -122,6 +122,9 @@ func appendCacheEnv(env []corev1.EnvVar, cache effectiveCacheConfig) []corev1.En
 
 func protectedTenantConfigEnvNames() map[string]struct{} {
 	return map[string]struct{}{
+		"CWM_CDN_TRUSTED_CLIENT_IP_ENABLED":  {},
+		"TRUSTED_CLIENT_IP_ENABLED":          {},
+		"CWM_CDN_TRUSTED_PROXY_CIDRS":        {},
 		"IMAGE":                              {},
 		"REPLICAS":                           {},
 		"CACHE_ENABLED":                      {},
@@ -199,6 +202,15 @@ func validateTenantPolicy(ctx context.Context, c client.Client, tenant *cdnv1.Cd
 		errs = append(errs, err.Error())
 	}
 	errs = append(errs, validateTenantConfigMaps(tenant)...)
+	if trustedClientIPEnabled() {
+		for _, cidr := range strings.Split(os.Getenv("CWM_CDN_TRUSTED_PROXY_CIDRS"), ",") {
+			ip, network, err := net.ParseCIDR(strings.TrimSpace(cidr))
+			if err != nil || !ip.Equal(network.IP) {
+				errs = append(errs, "trusted client IP requires explicit, valid proxy CIDRs")
+				break
+			}
+		}
+	}
 	if sec := tenant.Spec.Security; sec != nil {
 		if sec.IPAccess != nil {
 			if (len(sec.IPAccess.AllowCidrs) > 0 || len(sec.IPAccess.BlockCidrs) > 0) && !trustedClientIPEnabled() {
