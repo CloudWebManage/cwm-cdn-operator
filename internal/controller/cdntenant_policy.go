@@ -38,6 +38,7 @@ const (
 )
 
 var (
+	cookiePrefixPattern    = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 	headerFieldNamePattern = regexp.MustCompile(`^[!#$%&'*+.^_` + "`" + `|~0-9A-Za-z-]+$`)
 	policyDurationPattern  = regexp.MustCompile(`^(\d+)(s|m|h|d)$`)
 	methodPattern          = regexp.MustCompile(`^[A-Z]+$`)
@@ -46,11 +47,13 @@ var (
 )
 
 type effectiveCacheConfig struct {
-	Enabled                   bool   `json:"enabled"`
-	Mode                      string `json:"mode"`
-	EdgeTTLSeconds            int64  `json:"edgeTtlSeconds"`
-	RespectOriginCacheControl bool   `json:"respectOriginCacheControl"`
-	StatusHeader              string `json:"statusHeader"`
+	BypassOnCookie            bool     `json:"bypassOnCookie,omitempty"`
+	BypassCookieNamePrefixes  []string `json:"bypassCookieNamePrefixes,omitempty"`
+	Enabled                   bool     `json:"enabled"`
+	Mode                      string   `json:"mode"`
+	EdgeTTLSeconds            int64    `json:"edgeTtlSeconds"`
+	RespectOriginCacheControl bool     `json:"respectOriginCacheControl"`
+	StatusHeader              string   `json:"statusHeader"`
 }
 
 func effectiveCache(cache *cdnv1.CacheConfig) (effectiveCacheConfig, error) {
@@ -64,6 +67,16 @@ func effectiveCache(cache *cdnv1.CacheConfig) (effectiveCacheConfig, error) {
 	if cache == nil {
 		return effective, nil
 	}
+	if len(cache.BypassCookieNamePrefixes) > 32 {
+		return effective, fmt.Errorf("cache.bypassCookieNamePrefixes allows at most 32 prefixes")
+	}
+	for _, prefix := range cache.BypassCookieNamePrefixes {
+		if !cookiePrefixPattern.MatchString(prefix) {
+			return effective, fmt.Errorf("cache.bypassCookieNamePrefixes requires 1-128 ASCII letters, digits, dots, underscores or hyphens per prefix")
+		}
+	}
+	effective.BypassOnCookie = cache.BypassOnCookie
+	effective.BypassCookieNamePrefixes = cache.BypassCookieNamePrefixes
 	if cache.Enabled != nil {
 		effective.Enabled = *cache.Enabled
 	}
@@ -103,7 +116,7 @@ func validCacheStatusHeader(name string) bool {
 		return false
 	}
 	switch strings.ToLower(name) {
-	case "authorization", "cookie", "set-cookie", "host", "connection", "upgrade", "keep-alive", "transfer-encoding", "te", "trailer", "proxy-authenticate", "proxy-authorization", "x-cwmcdn-tenant-name", "x-cwmcdn-cache-enabled", "x-cwmcdn-cache-edge-ttl-seconds", "x-cwmcdn-cache-respect-origin-cache-control", "x-cwmcdn-cache-status-header":
+	case "authorization", "cookie", "set-cookie", "host", "connection", "upgrade", "keep-alive", "transfer-encoding", "te", "trailer", "proxy-authenticate", "proxy-authorization", "x-cwmcdn-tenant-name", "x-cwmcdn-cache-cookie-policy", "x-cwmcdn-cache-enabled", "x-cwmcdn-cache-edge-ttl-seconds", "x-cwmcdn-cache-respect-origin-cache-control", "x-cwmcdn-cache-status-header":
 		return false
 	default:
 		return true

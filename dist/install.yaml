@@ -83,6 +83,19 @@ spec:
               cache:
                 description: CacheConfig defines tenant CDN cache behavior.
                 properties:
+                  bypassCookieNamePrefixes:
+                    description: BypassCookieNamePrefixes matches literal, case-sensitive
+                      cookie name prefixes.
+                    items:
+                      maxLength: 128
+                      pattern: ^[A-Za-z0-9_.-]+$
+                      type: string
+                    maxItems: 32
+                    type: array
+                  bypassOnCookie:
+                    description: BypassOnCookie skips cache reads and writes for any
+                      Cookie request header.
+                    type: boolean
                   edgeTtl:
                     pattern: ^[0-9]+(s|m|h|d)$
                     type: string

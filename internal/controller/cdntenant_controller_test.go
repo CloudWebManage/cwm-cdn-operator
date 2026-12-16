@@ -1143,6 +1143,15 @@ var _ = Describe("CdnTenant Controller", func() {
 			Expect(cache.StatusHeader).To(Equal("X-CWM-Cache-Status"))
 		})
 
+		It("should reject invalid cookie name prefixes", func() {
+			for _, prefix := range []string{"", "session.*", "a b", "a;b", strings.Repeat("a", 129)} {
+				_, err := effectiveCache(&cdnv1.CacheConfig{BypassCookieNamePrefixes: []string{prefix}})
+				Expect(err).To(MatchError(ContainSubstring("bypassCookieNamePrefixes")))
+			}
+			_, err := effectiveCache(&cdnv1.CacheConfig{BypassCookieNamePrefixes: make([]string, 33)})
+			Expect(err).To(MatchError(ContainSubstring("at most 32")))
+		})
+
 		It("should reject unsafe cache status headers", func() {
 			header := "Set-Cookie"
 			_, err := effectiveCache(&cdnv1.CacheConfig{StatusHeader: &header})
@@ -1177,9 +1186,11 @@ var _ = Describe("CdnTenant Controller", func() {
 					Domains: []cdnv1.Domain{{Name: "cache.example.com", Cert: "cert", Key: "key"}},
 					Origins: []cdnv1.Origin{{Url: "http://origin.example.com"}},
 					Cache: &cdnv1.CacheConfig{
-						Enabled:      &enabled,
-						Mode:         "cache_everything",
-						StatusHeader: &header,
+						Enabled:                  &enabled,
+						Mode:                     "cache_everything",
+						StatusHeader:             &header,
+						BypassOnCookie:           true,
+						BypassCookieNamePrefixes: []string{"wordpress_logged_in_", "__Host-id."},
 					},
 					Config: map[string]string{
 						"CUSTOM_VAR": "custom_value",
@@ -1215,6 +1226,8 @@ var _ = Describe("CdnTenant Controller", func() {
 			policy := &corev1.ConfigMap{}
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: resourceName, Name: policyConfigMapName}, policy)).To(Succeed())
 			Expect(policy.Data[policyConfigMapKey]).To(ContainSubstring("\"edgeTtlSeconds\": 3600"))
+			Expect(policy.Data[policyConfigMapKey]).To(ContainSubstring(`"bypassOnCookie": true`))
+			Expect(policy.Data[policyConfigMapKey]).To(ContainSubstring(`"wordpress_logged_in_"`))
 			Expect(deploy.Spec.Template.Annotations).To(HaveKey("cdn.cloudwm-cdn.com/policy-hash"))
 		})
 	})

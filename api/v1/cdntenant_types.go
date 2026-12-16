@@ -243,6 +243,17 @@ type CdnTenantAutoscalingStatus struct {
 
 // CacheConfig defines tenant CDN cache behavior.
 type CacheConfig struct {
+	// BypassOnCookie skips cache reads and writes for any Cookie request header.
+	// +optional
+	BypassOnCookie bool `json:"bypassOnCookie,omitempty"`
+
+	// BypassCookieNamePrefixes matches literal, case-sensitive cookie name prefixes.
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MaxLength=128
+	// +kubebuilder:validation:items:Pattern=`^[A-Za-z0-9_.-]+$`
+	// +optional
+	BypassCookieNamePrefixes []string `json:"bypassCookieNamePrefixes,omitempty"`
+
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
