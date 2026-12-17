@@ -21,6 +21,15 @@ func TestTLSRolloutReadiness(t *testing.T) {
 	if !isDeploymentReady(d) {
 		t.Fatal("completed rollout rejected")
 	}
+	d.Status.TerminatingReplicas = &n
+	if isDeploymentReady(d) {
+		t.Fatal("old pods still draining with the previous policy accepted")
+	}
+	zero := int32(0)
+	d.Status.TerminatingReplicas = &zero
+	if !isDeploymentReady(d) {
+		t.Fatal("fully drained rollout rejected")
+	}
 	d.Status.Replicas = 2
 	if isDeploymentReady(d) {
 		t.Fatal("old replicas still serving accepted")

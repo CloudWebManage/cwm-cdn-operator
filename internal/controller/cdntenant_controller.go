@@ -384,6 +384,11 @@ func allDomainTLSReady(statuses []cdnv1.DomainTLSStatus) bool {
 // isDeploymentReady requires the current rollout to be observed and fully available.
 func isDeploymentReady(deployment *appsv1.Deployment) bool {
 	desired := desiredReplicas(deployment)
+	// Kubernetes excludes terminating pods from Replicas. They can still serve
+	// the previous tenant policy while Service endpoints are being updated.
+	if ptr.Deref(deployment.Status.TerminatingReplicas, 0) > 0 {
+		return false
+	}
 	return deployment.Status.ObservedGeneration >= deployment.Generation &&
 		deployment.Status.UpdatedReplicas >= desired &&
 		deployment.Status.ReadyReplicas >= desired &&
@@ -1038,6 +1043,7 @@ func (r *CdnTenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	}
 	r.Recorder.Event(tenant, corev1.EventTypeNormal, "Reconciling", "start reconciliation")
 	if tenant.DeletionTimestamp.IsZero() {
+		reconcilingGeneration := tenant.Generation
 		hasUpdates := false
 		if len(tenant.Status.Conditions) == 0 {
 			log.V(1).Info("Setting initial conditions")
@@ -1200,6 +1206,26 @@ func (r *CdnTenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			}
 			c := &ps.Containers[0]
 			c.Image = r.getTenantSpecConfig(tenant, "IMAGE", defaultImage)
+			// Keep new replicas out of the Service while the entrypoint renders nginx
+			// configuration. The same nginx process opens the internal metrics port
+			// and both front listeners, including when HTTPS requires PROXY protocol.
+			c.ReadinessProbe = &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(9999)},
+				},
+				PeriodSeconds:    2,
+				TimeoutSeconds:   1,
+				SuccessThreshold: 1,
+				FailureThreshold: 3,
+			}
+			// Continue serving while kube-proxy removes a terminating endpoint
+			// from the tenant Service during a rollout or scale-down.
+			if c.Lifecycle == nil {
+				c.Lifecycle = &corev1.Lifecycle{}
+			}
+			c.Lifecycle.PreStop = &corev1.LifecycleHandler{
+				Sleep: &corev1.SleepAction{Seconds: 5},
+			}
 			ports := []corev1.ContainerPort{
 				{
 					ContainerPort: 80,
@@ -1445,16 +1471,14 @@ func (r *CdnTenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			r.Recorder.Event(tenant, corev1.EventTypeNormal, "Reconciling", fmt.Sprintf("Service %s", opres))
 		}
 		log.V(1).Info("Reconciled Service", "opres", opres)
-		// Check if deployment is ready before proceeding
-		if err := r.Get(ctx, types.NamespacedName{Name: "tenant", Namespace: tenant.Name}, deployment); err != nil {
-			return r.handleReconcileError(ctx, req, tenant, err, cdnv1.ReasonDeploymentFailed, "Failed to get Deployment status")
-		}
+		// CreateOrUpdate returned the written Deployment. A second cached read
+		// can still return the previous generation with all its replicas ready.
 		if !isDeploymentReady(deployment) {
 			if err := r.updateAutoscalingStatus(ctx, req, tenant, deployment); err != nil {
 				return ctrl.Result{}, err
 			}
-			message := fmt.Sprintf("Waiting for deployment to be ready (ready: %d, desired: %d)",
-				deployment.Status.ReadyReplicas, desiredReplicas(deployment))
+			message := fmt.Sprintf("Waiting for deployment to be ready (ready: %d, desired: %d, terminating: %d)",
+				deployment.Status.ReadyReplicas, desiredReplicas(deployment), ptr.Deref(deployment.Status.TerminatingReplicas, 0))
 			log.V(1).Info(message)
 			if err := r.setDeploymentNotReadyConditions(ctx, req, tenant, message); err != nil {
 				return ctrl.Result{}, err
@@ -1482,13 +1506,17 @@ func (r *CdnTenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			return r.handleRequeueWithCondition(ctx, req, tenant, "Failed to sync secondaries, will retry", requeueAfter)
 		}
 		log.V(1).Info("Reconciled Secondaries")
-		// Always set success conditions when reconciliation completes successfully
-		// Check if we need to update (either hasUpdates or Ready condition is not True)
 		if err := r.Get(ctx, req.NamespacedName, tenant); err != nil {
 			return ctrl.Result{}, err
 		}
+		// Do not mark a policy written during this reconciliation as ready.
+		if tenant.Generation != reconcilingGeneration {
+			return ctrl.Result{RequeueAfter: time.Second}, nil
+		}
+		// A new tenant generation can reconcile without changing a workload.
 		readyCondition := meta.FindStatusCondition(tenant.Status.Conditions, cdnv1.TypeReady)
-		needsConditionUpdate := hasUpdates || readyCondition == nil || readyCondition.Status != metav1.ConditionTrue
+		needsConditionUpdate := hasUpdates || readyCondition == nil || readyCondition.Status != metav1.ConditionTrue ||
+			readyCondition.ObservedGeneration != tenant.Generation
 		readyConditionStatus := "nil"
 		if readyCondition != nil {
 			readyConditionStatus = string(readyCondition.Status)

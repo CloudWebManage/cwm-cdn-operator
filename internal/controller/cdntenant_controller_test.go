@@ -255,6 +255,14 @@ var _ = Describe("CdnTenant Controller", func() {
 			Expect(deploy.Spec.Template.Spec.Containers).To(HaveLen(1))
 			Expect(deploy.Spec.Template.Spec.Containers[0].Name).To(Equal("nginx"))
 			Expect(deploy.Spec.Template.Spec.Containers[0].Image).To(Equal("test"))
+			probe := deploy.Spec.Template.Spec.Containers[0].ReadinessProbe
+			Expect(probe).NotTo(BeNil())
+			Expect(probe.TCPSocket).NotTo(BeNil())
+			Expect(probe.TCPSocket.Port.IntValue()).To(Equal(9999))
+			lifecycle := deploy.Spec.Template.Spec.Containers[0].Lifecycle
+			Expect(lifecycle).NotTo(BeNil())
+			Expect(lifecycle.PreStop).NotTo(BeNil())
+			Expect(lifecycle.PreStop.Sleep).To(Equal(&corev1.SleepAction{Seconds: 5}))
 			Expect(deploy.Spec.Template.Spec.Containers[0].Ports).To(ConsistOf([]corev1.ContainerPort{
 				{ContainerPort: 80, Protocol: corev1.ProtocolTCP},
 				{ContainerPort: 443, Protocol: corev1.ProtocolTCP},
@@ -490,6 +498,16 @@ var _ = Describe("CdnTenant Controller", func() {
 			Expect(secondariesCondition).NotTo(BeNil())
 			Expect(secondariesCondition.Status).To(Equal(metav1.ConditionTrue))
 			Expect(secondariesCondition.Reason).To(Equal(cdnv1.ReasonSyncSuccess))
+
+			By("Refreshing an older Ready generation even when the deployment is unchanged")
+			readyCondition.ObservedGeneration = tenant.Generation - 1
+			Expect(k8sClient.Status().Update(ctx, tenant)).To(Succeed())
+			_, err = controllerReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, typeNamespacedName, tenant)).To(Succeed())
+			readyCondition = meta.FindStatusCondition(tenant.Status.Conditions, cdnv1.TypeReady)
+			Expect(readyCondition).NotTo(BeNil())
+			Expect(readyCondition.ObservedGeneration).To(Equal(tenant.Generation))
 		})
 	})
 
