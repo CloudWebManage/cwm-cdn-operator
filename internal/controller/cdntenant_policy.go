@@ -47,13 +47,14 @@ var (
 )
 
 type effectiveCacheConfig struct {
-	BypassOnCookie            bool     `json:"bypassOnCookie,omitempty"`
-	BypassCookieNamePrefixes  []string `json:"bypassCookieNamePrefixes,omitempty"`
-	Enabled                   bool     `json:"enabled"`
-	Mode                      string   `json:"mode"`
-	EdgeTTLSeconds            int64    `json:"edgeTtlSeconds"`
-	RespectOriginCacheControl bool     `json:"respectOriginCacheControl"`
-	StatusHeader              string   `json:"statusHeader"`
+	BypassPaths               []cdnv1.NamedPathRule `json:"bypassPaths,omitempty"`
+	BypassOnCookie            bool                  `json:"bypassOnCookie,omitempty"`
+	BypassCookieNamePrefixes  []string              `json:"bypassCookieNamePrefixes,omitempty"`
+	Enabled                   bool                  `json:"enabled"`
+	Mode                      string                `json:"mode"`
+	EdgeTTLSeconds            int64                 `json:"edgeTtlSeconds"`
+	RespectOriginCacheControl bool                  `json:"respectOriginCacheControl"`
+	StatusHeader              string                `json:"statusHeader"`
 }
 
 func effectiveCache(cache *cdnv1.CacheConfig) (effectiveCacheConfig, error) {
@@ -67,6 +68,10 @@ func effectiveCache(cache *cdnv1.CacheConfig) (effectiveCacheConfig, error) {
 	if cache == nil {
 		return effective, nil
 	}
+	if errs := validateNamedPathRules("cache.bypassPaths", cache.BypassPaths); len(errs) > 0 {
+		return effective, fmt.Errorf("%s", strings.Join(errs, ", "))
+	}
+	effective.BypassPaths = cache.BypassPaths
 	if len(cache.BypassCookieNamePrefixes) > 32 {
 		return effective, fmt.Errorf("cache.bypassCookieNamePrefixes allows at most 32 prefixes")
 	}
@@ -87,19 +92,13 @@ func effectiveCache(cache *cdnv1.CacheConfig) (effectiveCacheConfig, error) {
 		return effective, fmt.Errorf("cache.mode must be cache_everything")
 	}
 	if cache.EdgeTtl != "" {
-		ttlSeconds, err := parsePolicyDurationSeconds(cache.EdgeTtl, 1, 30*24*60*60)
+		ttlSeconds, err := parsePolicyDurationSeconds(cache.EdgeTtl, 300, 30*24*60*60)
 		if err != nil {
 			return effective, fmt.Errorf("cache.edgeTtl is invalid: %w", err)
-		}
-		if ttlSeconds != int64(time.Hour/time.Second) {
-			return effective, fmt.Errorf("cache.edgeTtl values other than 1h require cache-layer dynamic TTL support")
 		}
 		effective.EdgeTTLSeconds = ttlSeconds
 	}
 	if cache.RespectOriginCacheControl != nil {
-		if !*cache.RespectOriginCacheControl {
-			return effective, fmt.Errorf("cache.respectOriginCacheControl=false requires cache-layer origin-header override support")
-		}
 		effective.RespectOriginCacheControl = *cache.RespectOriginCacheControl
 	}
 	if cache.StatusHeader != nil {
@@ -116,7 +115,12 @@ func validCacheStatusHeader(name string) bool {
 		return false
 	}
 	switch strings.ToLower(name) {
-	case "authorization", "cookie", "set-cookie", "host", "connection", "upgrade", "keep-alive", "transfer-encoding", "te", "trailer", "proxy-authenticate", "proxy-authorization", "x-cwmcdn-tenant-name", "x-cwmcdn-cache-cookie-policy", "x-cwmcdn-cache-enabled", "x-cwmcdn-cache-edge-ttl-seconds", "x-cwmcdn-cache-respect-origin-cache-control", "x-cwmcdn-cache-status-header":
+	case "authorization", "cookie", "set-cookie", "host",
+		"connection", "upgrade", "keep-alive", "transfer-encoding", "te", "trailer",
+		"proxy-authenticate", "proxy-authorization",
+		"x-cwmcdn-tenant-name", "x-cwmcdn-cache-cookie-policy", "x-cwmcdn-cache-enabled",
+		"x-cwmcdn-cache-edge-ttl-seconds", "x-cwmcdn-cache-respect-origin-cache-control",
+		"x-cwmcdn-cache-status-header", "x-cwmcdn-internal-cache", "x-accel-expires":
 		return false
 	default:
 		return true

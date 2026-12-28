@@ -186,11 +186,13 @@ type OriginHealthCheck struct {
 	Timeout string `json:"timeout,omitempty"`
 
 	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=10
 	// +optional
 	// HealthyThreshold is the consecutive success count required to mark healthy. Defaults to 2 when omitted.
 	HealthyThreshold *int32 `json:"healthyThreshold,omitempty"`
 
 	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=10
 	// +optional
 	// UnhealthyThreshold is the consecutive failure count required to mark unhealthy. Defaults to 3 when omitted.
 	UnhealthyThreshold *int32 `json:"unhealthyThreshold,omitempty"`
@@ -243,6 +245,11 @@ type CdnTenantAutoscalingStatus struct {
 
 // CacheConfig defines tenant CDN cache behavior.
 type CacheConfig struct {
+	// BypassPaths skips shared cache reads and writes on matching normalized paths.
+	// +kubebuilder:validation:MaxItems=100
+	// +optional
+	BypassPaths []NamedPathRule `json:"bypassPaths,omitempty"`
+
 	// BypassOnCookie skips cache reads and writes for any Cookie request header.
 	// +optional
 	BypassOnCookie bool `json:"bypassOnCookie,omitempty"`

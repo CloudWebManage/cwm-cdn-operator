@@ -1171,20 +1171,22 @@ var _ = Describe("CdnTenant Controller", func() {
 		})
 
 		It("should reject unsafe cache status headers", func() {
-			header := "Set-Cookie"
-			_, err := effectiveCache(&cdnv1.CacheConfig{StatusHeader: &header})
-			Expect(err).To(HaveOccurred())
-			header = "X-CWMCDN-Cache-Enabled"
-			_, err = effectiveCache(&cdnv1.CacheConfig{StatusHeader: &header})
-			Expect(err).To(HaveOccurred())
+			for _, header := range []string{"Set-Cookie", "X-CWMCDN-Cache-Enabled", "X-CwmCdn-Internal-Cache", "X-Accel-Expires"} {
+				_, err := effectiveCache(&cdnv1.CacheConfig{StatusHeader: &header})
+				Expect(err).To(MatchError(ContainSubstring("cache.statusHeader")), "header %q", header)
+			}
 		})
 
-		It("should reject cache semantics that the cache layer cannot honor yet", func() {
-			_, err := effectiveCache(&cdnv1.CacheConfig{EdgeTtl: "5m"})
-			Expect(err).To(MatchError(ContainSubstring("dynamic TTL")))
-			respectOrigin := false
-			_, err = effectiveCache(&cdnv1.CacheConfig{RespectOriginCacheControl: &respectOrigin})
-			Expect(err).To(MatchError(ContainSubstring("origin-header override")))
+		It("should validate edge TTL and path bypass boundaries", func() {
+			for _, ttl := range []string{"299s", "31d", "bad"} {
+				_, err := effectiveCache(&cdnv1.CacheConfig{EdgeTtl: ttl})
+				Expect(err).To(MatchError(ContainSubstring("cache.edgeTtl")))
+			}
+			cache, err := effectiveCache(&cdnv1.CacheConfig{EdgeTtl: "30d"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cache.EdgeTTLSeconds).To(Equal(int64(2592000)))
+			_, err = effectiveCache(&cdnv1.CacheConfig{BypassPaths: []cdnv1.NamedPathRule{{Name: "unsafe", Match: cdnv1.PathMatch{Type: "glob", Path: "/; nginx"}}}})
+			Expect(err).To(MatchError(ContainSubstring("cache.bypassPaths")))
 		})
 
 		It("should render typed cache env vars and policy file without loose config override", func() {
@@ -1204,11 +1206,14 @@ var _ = Describe("CdnTenant Controller", func() {
 					Domains: []cdnv1.Domain{{Name: "cache.example.com", Cert: "cert", Key: "key"}},
 					Origins: []cdnv1.Origin{{Url: "http://origin.example.com"}},
 					Cache: &cdnv1.CacheConfig{
-						Enabled:                  &enabled,
-						Mode:                     "cache_everything",
-						StatusHeader:             &header,
-						BypassOnCookie:           true,
-						BypassCookieNamePrefixes: []string{"wordpress_logged_in_", "__Host-id."},
+						Enabled:                   &enabled,
+						Mode:                      "cache_everything",
+						StatusHeader:              &header,
+						EdgeTtl:                   "5m",
+						RespectOriginCacheControl: &enabled,
+						BypassPaths:               []cdnv1.NamedPathRule{{Name: "account", Match: cdnv1.PathMatch{Type: "glob", Path: "/account/*"}}},
+						BypassOnCookie:            true,
+						BypassCookieNamePrefixes:  []string{"wordpress_logged_in_", "__Host-id."},
 					},
 					Config: map[string]string{
 						"CUSTOM_VAR": "custom_value",
@@ -1228,8 +1233,8 @@ var _ = Describe("CdnTenant Controller", func() {
 				envMap[env.Name] = env.Value
 			}
 			Expect(envMap).To(HaveKeyWithValue("CACHE_ENABLED", "false"))
-			Expect(envMap).To(HaveKeyWithValue("CACHE_EDGE_TTL_SECONDS", "3600"))
-			Expect(envMap).To(HaveKeyWithValue("CACHE_RESPECT_ORIGIN_CACHE_CONTROL", "true"))
+			Expect(envMap).To(HaveKeyWithValue("CACHE_EDGE_TTL_SECONDS", "300"))
+			Expect(envMap).To(HaveKeyWithValue("CACHE_RESPECT_ORIGIN_CACHE_CONTROL", "false"))
 			Expect(envMap).To(HaveKeyWithValue("CACHE_STATUS_HEADER", "X-Cache-Test"))
 			Expect(envMap).To(HaveKeyWithValue("CWM_CDN_POLICY_PATH", "/etc/cwm-cdn/policy.json"))
 			Expect(envMap).NotTo(HaveKey("TENANT_POLICY_JSON"))
@@ -1243,7 +1248,8 @@ var _ = Describe("CdnTenant Controller", func() {
 
 			policy := &corev1.ConfigMap{}
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: resourceName, Name: policyConfigMapName}, policy)).To(Succeed())
-			Expect(policy.Data[policyConfigMapKey]).To(ContainSubstring("\"edgeTtlSeconds\": 3600"))
+			Expect(policy.Data[policyConfigMapKey]).To(ContainSubstring("\"edgeTtlSeconds\": 300"))
+			Expect(policy.Data[policyConfigMapKey]).To(ContainSubstring(`"/account/*"`))
 			Expect(policy.Data[policyConfigMapKey]).To(ContainSubstring(`"bypassOnCookie": true`))
 			Expect(policy.Data[policyConfigMapKey]).To(ContainSubstring(`"wordpress_logged_in_"`))
 			Expect(deploy.Spec.Template.Annotations).To(HaveKey("cdn.cloudwm-cdn.com/policy-hash"))
@@ -1761,6 +1767,27 @@ var _ = Describe("CdnTenant Controller", func() {
 			Expect(envMap).To(HaveKeyWithValue("O0_RETRY_COUNT", "3"))
 		})
 
+		It("should enforce both health check threshold ranges at CRD admission", func() {
+			resource := &cdnv1.CdnTenant{
+				ObjectMeta: metav1.ObjectMeta{Name: "tenant-threshold-check", Namespace: "default"},
+				Spec: cdnv1.CdnTenantSpec{
+					Domains: []cdnv1.Domain{{Name: "test.example.com", Cert: "cert", Key: "key"}},
+					Origins: []cdnv1.Origin{{Url: "https://origin.example.com"}},
+				},
+			}
+			for _, threshold := range []int32{0, 11} {
+				for field, check := range map[string]*cdnv1.OriginHealthCheck{
+					"healthyThreshold":   {HealthyThreshold: &threshold},
+					"unhealthyThreshold": {UnhealthyThreshold: &threshold},
+				} {
+					resource.Spec.Origins[0].HealthCheck = check
+					err := k8sClient.Create(ctx, resource.DeepCopy(), client.DryRunAll)
+					Expect(errors.IsInvalid(err)).To(BeTrue(), "threshold %d, error %v", threshold, err)
+					Expect(err.Error()).To(ContainSubstring("healthCheck." + field))
+				}
+			}
+		})
+
 		It("should correctly set multiple origins and health check environment variables", func() {
 			const resourceName = "tenant-multi-origin-config"
 			typeNamespacedName := types.NamespacedName{Name: resourceName, Namespace: "default"}
@@ -1768,7 +1795,7 @@ var _ = Describe("CdnTenant Controller", func() {
 			healthEnabled := true
 			expectedStatus := int32(204)
 			healthyThreshold := int32(1)
-			unhealthyThreshold := int32(2)
+			unhealthyThreshold := int32(10)
 
 			resource := &cdnv1.CdnTenant{
 				ObjectMeta: metav1.ObjectMeta{
@@ -1831,7 +1858,7 @@ var _ = Describe("CdnTenant Controller", func() {
 			Expect(envMap).To(HaveKeyWithValue("O0_HEALTHCHECK_INTERVAL", "5s"))
 			Expect(envMap).To(HaveKeyWithValue("O0_HEALTHCHECK_TIMEOUT", "500ms"))
 			Expect(envMap).To(HaveKeyWithValue("O0_HEALTHCHECK_HEALTHYTHRESHOLD", "1"))
-			Expect(envMap).To(HaveKeyWithValue("O0_HEALTHCHECK_UNHEALTHYTHRESHOLD", "2"))
+			Expect(envMap).To(HaveKeyWithValue("O0_HEALTHCHECK_UNHEALTHYTHRESHOLD", "10"))
 			Expect(envMap).To(HaveKeyWithValue("O1_URL", "https://origin-b.example.com"))
 			Expect(envMap).To(HaveKeyWithValue("O1_NAME", "origin-1"))
 			Expect(envMap).To(HaveKeyWithValue("O1_WEIGHT", "1"))

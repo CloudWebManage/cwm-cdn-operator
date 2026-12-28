@@ -88,6 +88,34 @@ spec:
                     description: BypassOnCookie skips cache reads and writes for any
                       Cookie request header.
                     type: boolean
+                  bypassPaths:
+                    description: BypassPaths skips shared cache reads and writes on
+                      matching normalized paths.
+                    items:
+                      properties:
+                        match:
+                          properties:
+                            path:
+                              maxLength: 512
+                              pattern: ^/[A-Za-z0-9._~/%:@+*,=-]*$
+                              type: string
+                            type:
+                              enum:
+                              - glob
+                              type: string
+                          required:
+                          - path
+                          - type
+                          type: object
+                        name:
+                          maxLength: 63
+                          type: string
+                      required:
+                      - match
+                      - name
+                      type: object
+                    maxItems: 100
+                    type: array
                   edgeTtl:
                     pattern: ^[0-9]+(s|m|h|d)$
                     type: string
@@ -235,6 +263,7 @@ spec:
                           description: HealthyThreshold is the consecutive success
                             count required to mark healthy. Defaults to 2 when omitted.
                           format: int32
+                          maximum: 10
                           minimum: 1
                           type: integer
                         interval:
@@ -255,6 +284,7 @@ spec:
                           description: UnhealthyThreshold is the consecutive failure
                             count required to mark unhealthy. Defaults to 3 when omitted.
                           format: int32
+                          maximum: 10
                           minimum: 1
                           type: integer
                       type: object
