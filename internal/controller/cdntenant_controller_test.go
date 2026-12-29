@@ -1182,7 +1182,10 @@ var _ = Describe("CdnTenant Controller", func() {
 				_, err := effectiveCache(&cdnv1.CacheConfig{EdgeTtl: ttl})
 				Expect(err).To(MatchError(ContainSubstring("cache.edgeTtl")))
 			}
-			cache, err := effectiveCache(&cdnv1.CacheConfig{EdgeTtl: "30d"})
+			cache, err := effectiveCache(&cdnv1.CacheConfig{EdgeTtl: "301s"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cache.EdgeTTLSeconds).To(Equal(int64(301)))
+			cache, err = effectiveCache(&cdnv1.CacheConfig{EdgeTtl: "30d"})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(cache.EdgeTTLSeconds).To(Equal(int64(2592000)))
 			_, err = effectiveCache(&cdnv1.CacheConfig{BypassPaths: []cdnv1.NamedPathRule{{Name: "unsafe", Match: cdnv1.PathMatch{Type: "glob", Path: "/; nginx"}}}})
@@ -1767,7 +1770,7 @@ var _ = Describe("CdnTenant Controller", func() {
 			Expect(envMap).To(HaveKeyWithValue("O0_RETRY_COUNT", "3"))
 		})
 
-		It("should enforce both health check threshold ranges at CRD admission", func() {
+		It("should require positive health check thresholds at CRD admission", func() {
 			resource := &cdnv1.CdnTenant{
 				ObjectMeta: metav1.ObjectMeta{Name: "tenant-threshold-check", Namespace: "default"},
 				Spec: cdnv1.CdnTenantSpec{
@@ -1775,7 +1778,7 @@ var _ = Describe("CdnTenant Controller", func() {
 					Origins: []cdnv1.Origin{{Url: "https://origin.example.com"}},
 				},
 			}
-			for _, threshold := range []int32{0, 11} {
+			for _, threshold := range []int32{-1, 0} {
 				for field, check := range map[string]*cdnv1.OriginHealthCheck{
 					"healthyThreshold":   {HealthyThreshold: &threshold},
 					"unhealthyThreshold": {UnhealthyThreshold: &threshold},
@@ -1795,7 +1798,7 @@ var _ = Describe("CdnTenant Controller", func() {
 			healthEnabled := true
 			expectedStatus := int32(204)
 			healthyThreshold := int32(1)
-			unhealthyThreshold := int32(10)
+			unhealthyThreshold := int32(11)
 
 			resource := &cdnv1.CdnTenant{
 				ObjectMeta: metav1.ObjectMeta{
@@ -1858,7 +1861,7 @@ var _ = Describe("CdnTenant Controller", func() {
 			Expect(envMap).To(HaveKeyWithValue("O0_HEALTHCHECK_INTERVAL", "5s"))
 			Expect(envMap).To(HaveKeyWithValue("O0_HEALTHCHECK_TIMEOUT", "500ms"))
 			Expect(envMap).To(HaveKeyWithValue("O0_HEALTHCHECK_HEALTHYTHRESHOLD", "1"))
-			Expect(envMap).To(HaveKeyWithValue("O0_HEALTHCHECK_UNHEALTHYTHRESHOLD", "10"))
+			Expect(envMap).To(HaveKeyWithValue("O0_HEALTHCHECK_UNHEALTHYTHRESHOLD", "11"))
 			Expect(envMap).To(HaveKeyWithValue("O1_URL", "https://origin-b.example.com"))
 			Expect(envMap).To(HaveKeyWithValue("O1_NAME", "origin-1"))
 			Expect(envMap).To(HaveKeyWithValue("O1_WEIGHT", "1"))

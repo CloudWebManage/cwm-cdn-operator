@@ -263,7 +263,6 @@ spec:
                           description: HealthyThreshold is the consecutive success
                             count required to mark healthy. Defaults to 2 when omitted.
                           format: int32
-                          maximum: 10
                           minimum: 1
                           type: integer
                         interval:
@@ -284,7 +283,6 @@ spec:
                           description: UnhealthyThreshold is the consecutive failure
                             count required to mark unhealthy. Defaults to 3 when omitted.
                           format: int32
-                          maximum: 10
                           minimum: 1
                           type: integer
                       type: object
