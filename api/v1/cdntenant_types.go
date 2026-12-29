@@ -186,13 +186,11 @@ type OriginHealthCheck struct {
 	Timeout string `json:"timeout,omitempty"`
 
 	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=10
 	// +optional
 	// HealthyThreshold is the consecutive success count required to mark healthy. Defaults to 2 when omitted.
 	HealthyThreshold *int32 `json:"healthyThreshold,omitempty"`
 
 	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=10
 	// +optional
 	// UnhealthyThreshold is the consecutive failure count required to mark unhealthy. Defaults to 3 when omitted.
 	UnhealthyThreshold *int32 `json:"unhealthyThreshold,omitempty"`
